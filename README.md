@@ -17,7 +17,7 @@ ticket", "clean up the backlog".
 ## Install
 
 ```
-/plugin marketplace add <owner>/claude-tickets
+/plugin marketplace add markhougaard/tickets-skill
 /plugin install tickets@claude-tickets
 ```
 
