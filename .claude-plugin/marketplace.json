@@ -8,8 +8,8 @@
     {
       "name": "tickets",
       "source": "./plugins/tickets",
-      "description": "Pick the next ticket to work on from a folder of Markdown tickets with YAML frontmatter.",
-      "version": "0.1.0"
+      "description": "Pick, plan, close and triage tk-style Markdown tickets, with the tk CLI or without it.",
+      "version": "0.2.0"
     }
   ]
 }

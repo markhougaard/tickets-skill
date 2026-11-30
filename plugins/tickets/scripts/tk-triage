@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+# tk-plugin: Find ticket hygiene problems (duplicates, stale work, finished epics, broken deps)
+"""Report ticket hygiene problems. Read-only: it never changes a file.
+
+Checks (each line is one finding, tagged with its check name):
+  duplicate      open tickets with the same or near-identical title
+  stale          in progress, but no new note for --stale-days days
+  finished-epic  open ticket whose children are all closed
+  missing-dep    deps that name a ticket that doesn't exist
+  missing-parent parent that names a ticket that doesn't exist
+  cycle          dependency cycle among open tickets
+  closed-blocker open ticket listed in deps of a closed ticket (closed too early?)
+  no-acceptance  open task/bug/feature/chore without "## Acceptance Criteria"
+  tk-format      block-style lists in frontmatter, which `tk` can't read
+
+Works as a `tk` plugin (`tk triage`) or on its own; same folder lookup as tk.
+"""
+import argparse
+import difflib
+import json
+import os
+import re
+import sys
+from datetime import datetime, timezone
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import tickets_lib as tl  # noqa: E402
+
+CHECKS = ["duplicate", "stale", "finished-epic", "missing-dep", "missing-parent",
+          "cycle", "closed-blocker", "no-acceptance", "tk-format"]
+
+
+def norm(title):
+    return re.sub(r"[^a-z0-9æøåäöü ]+", " ", title.lower()).split()
+
+
+def find_cycles(tickets, open_ids):
+    graph = {i: [d for d in tickets[i]["deps"] if d in open_ids] for i in open_ids}
+    seen, cycles, stack, on = set(), set(), [], set()
+
+    def dfs(n):
+        seen.add(n); stack.append(n); on.add(n)
+        for m in graph.get(n, []):
+            if m in on:
+                cyc = stack[stack.index(m):]
+                k = cyc.index(min(cyc))
+                cycles.add(tuple(cyc[k:] + cyc[:k]))
+            elif m not in seen:
+                dfs(m)
+        stack.pop(); on.discard(n)
+
+    for n in sorted(open_ids):
+        if n not in seen:
+            dfs(n)
+    return sorted(cycles)
+
+
+def triage(tickets, done, active, now, stale_days, similarity):
+    out = []
+
+    def add(check, ids, msg):
+        out.append({"check": check, "ids": ids, "message": msg})
+
+    open_ids = {i for i, t in tickets.items() if t["status"] not in done}
+    kids = tl.children_of(tickets)
+
+    # duplicate
+    opens = sorted(open_ids)
+    words = {i: norm(tickets[i]["title"]) for i in opens}
+    for x in range(len(opens)):
+        for y in range(x + 1, len(opens)):
+            a, b = opens[x], opens[y]
+            if not words[a] or not words[b]:
+                continue
+            r = difflib.SequenceMatcher(None, " ".join(words[a]), " ".join(words[b])).ratio()
+            wa, wb = set(words[a]), set(words[b])
+            small = min(len(wa), len(wb))
+            if r >= similarity:
+                how = "same title" if r == 1 else f"{r:.0%} similar titles"
+            elif small >= 4 and (wa <= wb or wb <= wa):
+                how = "one title contains the other"
+            else:
+                continue
+            add("duplicate", [a, b], f"{how}: "
+                f"\"{tickets[a]['title']}\" / \"{tickets[b]['title']}\"")
+
+    for i in sorted(open_ids):
+        t = tickets[i]
+        # stale
+        if t["status"] in active:
+            # File mtime is ignored on purpose: sync tools touch every file.
+            ref = tl.parse_time(t["last_note"]) or tl.parse_time(t["created"])
+            if ref and (now - ref).days >= stale_days:
+                what = "no note" if t["last_note"] else "no notes since it was created"
+                add("stale", [i], f"in progress, {what} for {(now - ref).days} days: {t['title']}")
+        # finished-epic
+        ch = kids.get(i, [])
+        if ch and all(tickets[c]["status"] in done for c in ch):
+            add("finished-epic", [i], f"all {len(ch)} children closed; close it?: {t['title']}")
+        # missing-dep / missing-parent
+        for dep in t["deps"]:
+            if dep not in tickets:
+                add("missing-dep", [i], f"dep {dep} doesn't exist, so {i} can never be ready")
+        if t["parent"] and t["parent"] not in tickets:
+            add("missing-parent", [i], f"parent {t['parent']} doesn't exist")
+        # no-acceptance
+        if t["type"] in ("task", "bug", "feature", "chore", "") and not t["has_acceptance"]:
+            add("no-acceptance", [i], f"no acceptance criteria: {t['title']}")
+
+    for c in find_cycles(tickets, open_ids):
+        add("cycle", list(c), "dependency cycle: " + " -> ".join(c + (c[0],)))
+
+    for i, t in sorted(tickets.items()):
+        if t["status"] in done:
+            for dep in t["deps"]:
+                if dep in open_ids:
+                    add("closed-blocker", [i, dep],
+                        f"{i} is closed but its dep {dep} is still {tickets[dep]['status']}")
+        if t["block_list_keys"]:
+            add("tk-format", [i], "block-style list for " + ", ".join(t["block_list_keys"])
+                + "; tk only reads inline [a, b] lists")
+    return out
+
+
+def main():
+    if sys.argv[1:] == ["--tk-describe"]:
+        print("tk-plugin: Find ticket hygiene problems (duplicates, stale work, finished epics, broken deps)")
+        return
+    ap = argparse.ArgumentParser(prog="tk triage", description=__doc__.split("\n")[0])
+    tl.add_filter_args(ap)
+    ap.add_argument("--stale-days", type=int, default=14)
+    ap.add_argument("--similarity", type=float, default=0.9,
+                    help="title similarity (0-1) that counts as a duplicate")
+    ap.add_argument("--only", help="comma-separated checks to run: " + ",".join(CHECKS))
+    ap.add_argument("--now", help=argparse.SUPPRESS)  # fixed clock for tests
+    a = ap.parse_args()
+
+    d = tl.find_dir(a.dir)
+    if not d or not os.path.isdir(d):
+        sys.exit(tl.NOT_FOUND)
+    tickets = tl.load(d)
+    now = tl.parse_time(a.now) if a.now else datetime.now(timezone.utc)
+    found = triage(tickets, tl.done_statuses(), tl.active_statuses(), now,
+                   a.stale_days, a.similarity)
+    only = set(a.only.split(",")) if a.only else set(CHECKS)
+    found = [f for f in found if f["check"] in only
+             and any(tl.keep(tickets[i], a) for i in f["ids"] if i in tickets)]
+
+    if a.json:
+        print(json.dumps({"dir": d, "total": len(tickets), "findings": found}, indent=1))
+        return
+    print(f"# {d}: {len(tickets)} tickets, {len(found)} findings")
+    for f in found:
+        print(f"{f['check']:<15} {','.join(f['ids']):<20} {f['message']}")
+
+
+if __name__ == "__main__":
+    main()

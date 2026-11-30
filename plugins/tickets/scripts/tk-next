@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+# tk-plugin: Rank ready tickets by relevance (priority, parent, in progress, what they unblock)
+"""Rank open tickets: READY ones (every dep closed) first, by relevance.
+
+Works as a `tk` plugin (symlink it onto PATH as tk-next, then `tk next`)
+or on its own. Same folder lookup as tk: --dir, $TICKETS_DIR, then
+.tickets/ (or Tickets/, tickets/) in the cwd or any parent.
+
+Score, lower = more relevant:
+  10 x min(priority, parent's priority)
+  - 15 if in progress
+  - 4 x number of open tickets it unblocks
+  + 5 if an epic, + 3 if tagged idea
+A dep that doesn't exist counts as blocking, as in `tk ready`.
+"""
+import argparse
+import json
+import os
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import tickets_lib as tl  # noqa: E402
+
+
+def rank(tickets, done, active):
+    def is_done(i):
+        t = tickets.get(i)
+        return t is not None and t["status"] in done
+
+    unblocks = {i: 0 for i in tickets}
+    for t in tickets.values():
+        if t["status"] not in done:
+            for dep in t["deps"]:
+                if dep in unblocks:
+                    unblocks[dep] += 1
+
+    rows = []
+    for t in tickets.values():
+        if t["status"] in done:
+            continue
+        blocked_by = [x for x in t["deps"] if not is_done(x)]
+        parent = tickets.get(t["parent"])
+        eff = min(t["priority"], parent["priority"]) if parent else t["priority"]
+        score = (eff * 10
+                 - (15 if t["status"] in active else 0)
+                 - 4 * unblocks[t["id"]]
+                 + (5 if t["type"] == "epic" else 0)
+                 + (3 if "idea" in t["tags"] else 0))
+        rows.append(dict(t, ready=not blocked_by, blocked_by=blocked_by,
+                         unblocks=unblocks[t["id"]], score=score,
+                         parent_priority=parent["priority"] if parent else None))
+    rows.sort(key=lambda r: (not r["ready"], r["score"], r["created"], r["id"]))
+    return rows
+
+
+def main():
+    if sys.argv[1:] == ["--tk-describe"]:
+        print("tk-plugin: Rank ready tickets by relevance (priority, parent, in progress, what they unblock)")
+        return
+    ap = argparse.ArgumentParser(prog="tk next", description=__doc__.split("\n")[0])
+    tl.add_filter_args(ap)
+    ap.add_argument("--all", action="store_true", help="also list BLOCKED tickets")
+    ap.add_argument("-n", "--limit", type=int, default=0, help="max rows (0 = all)")
+    a = ap.parse_args()
+
+    d = tl.find_dir(a.dir)
+    if not d or not os.path.isdir(d):
+        sys.exit(tl.NOT_FOUND)
+    tickets = tl.load(d)
+    rows = rank(tickets, tl.done_statuses(), tl.active_statuses())
+    not_closed = len(rows)
+    rows = [r for r in rows if tl.keep(r, a) and (a.all or r["ready"])]
+    ready = sum(1 for r in rows if r["ready"])
+    if a.limit:
+        rows = rows[:a.limit]
+
+    if a.json:
+        for r in rows:
+            r.pop("mtime", None)
+        print(json.dumps({"dir": d, "total": len(tickets), "not_closed": not_closed,
+                          "ready": ready, "tickets": rows}, indent=1))
+        return
+
+    print(f"# {d}: {len(tickets)} tickets, {not_closed} not closed, {ready} ready")
+    for r in rows:
+        state = "" if r["ready"] else "  BLOCKED by " + ",".join(r["blocked_by"])
+        extra = []
+        if r["parent"]:
+            pp = r["parent_priority"]
+            extra.append(f"parent={r['parent']}" + (f"(P{pp})" if pp is not None else "(missing)"))
+        if r["unblocks"]:
+            extra.append(f"unblocks={r['unblocks']}")
+        if r["machine"]:
+            extra.append(f"machine={r['machine']}")
+        print(f"{r['id']:<8} [P{r['priority']}][{r['status']}][{r['type'] or '-'}] score={r['score']:<4} "
+              f"{r['title']}" + (f"  ({' '.join(extra)})" if extra else "") + state)
+
+
+if __name__ == "__main__":
+    main()

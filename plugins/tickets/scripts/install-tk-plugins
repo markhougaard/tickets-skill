@@ -1,0 +1,19 @@
+#!/bin/sh
+# Install tk-next and tk-triage as tk plugins, so `tk next` and `tk triage` work.
+# Copies the scripts to ~/.local/share/claude-tickets and links them into a bin dir
+# on PATH (default ~/.local/bin). Re-run after updating the plugin.
+# Usage: install-tk-plugins [BIN_DIR]
+set -eu
+src=$(cd "$(dirname "$0")" && pwd)
+bin=${1:-"$HOME/.local/bin"}
+share="${XDG_DATA_HOME:-$HOME/.local/share}/claude-tickets"
+mkdir -p "$share" "$bin"
+for f in tickets_lib.py tk-next tk-triage; do
+    cp "$src/$f" "$share/$f"
+done
+chmod +x "$share/tk-next" "$share/tk-triage"
+ln -sf "$share/tk-next" "$bin/tk-next"
+ln -sf "$share/tk-triage" "$bin/tk-triage"
+echo "Installed tk-next and tk-triage into $bin (copies in $share)."
+case ":$PATH:" in *":$bin:"*) ;; *) echo "Note: $bin is not on PATH." ;; esac
+command -v tk >/dev/null 2>&1 || echo "Note: tk isn't installed; run the scripts directly instead."

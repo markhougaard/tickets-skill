@@ -1,7 +1,16 @@
 {
   "name": "tickets",
-  "version": "0.1.0",
-  "description": "Pick the next ticket to work on from a folder of Markdown tickets (Obsidian vault, tk-style .tickets/, or any repo), ask which one to start, then start it.",
-  "author": { "name": "Mark Hougaard" },
-  "keywords": ["tickets", "tasks", "obsidian", "markdown", "planning"]
+  "version": "0.2.0",
+  "description": "Work through tk-style Markdown tickets with Claude: /tickets:next picks and starts the next ticket, /tickets:plan breaks work into tickets, /tickets:done verifies and closes, /tickets:triage cleans up. Uses the tk CLI when installed.",
+  "author": {
+    "name": "Mark Hougaard"
+  },
+  "keywords": [
+    "tickets",
+    "tk",
+    "tasks",
+    "obsidian",
+    "markdown",
+    "planning"
+  ]
 }
