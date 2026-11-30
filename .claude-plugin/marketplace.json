@@ -1,0 +1,15 @@
+{
+  "name": "claude-tickets",
+  "description": "Claude Code plugins for working through a folder of Markdown tickets.",
+  "owner": {
+    "name": "Mark Hougaard"
+  },
+  "plugins": [
+    {
+      "name": "tickets",
+      "source": "./plugins/tickets",
+      "description": "Pick the next ticket to work on from a folder of Markdown tickets with YAML frontmatter.",
+      "version": "0.1.0"
+    }
+  ]
+}

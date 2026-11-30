@@ -1,0 +1,7 @@
+{
+  "name": "tickets",
+  "version": "0.1.0",
+  "description": "Pick the next ticket to work on from a folder of Markdown tickets (Obsidian vault, tk-style .tickets/, or any repo), ask which one to start, then start it.",
+  "author": { "name": "Mark Hougaard" },
+  "keywords": ["tickets", "tasks", "obsidian", "markdown", "planning"]
+}
